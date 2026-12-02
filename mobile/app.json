@@ -1,0 +1,46 @@
+{
+  "expo": {
+    "name": "Rodic Site Inspection",
+    "slug": "rodic-site-inspection",
+    "version": "2.4.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#073B73"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.rodicconsultants.siteinspection",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Capture site inspection photos for RFI verification.",
+        "NSPhotoLibraryUsageDescription": "Attach existing site readiness photos to inspections.",
+        "NSLocationWhenInUseUsageDescription": "Record GPS coordinates at inspection time."
+      }
+    },
+    "android": {
+      "package": "com.rodicconsultants.siteinspection",
+      "permissions": [
+        "CAMERA",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "plugins": [
+      "expo-sqlite",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow Rodic Site Inspection to capture GPS coordinates at inspection time."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Allow Rodic Site Inspection to take site inspection photos."
+        }
+      ]
+    ]
+  }
+}

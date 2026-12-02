@@ -1,0 +1,53 @@
+services:
+  mongodb:
+    image: mongo:6
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ ping: 1 }).ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      NODE_ENV: production
+      MONGODB_URI: mongodb://mongodb:27017/rodic_assignment
+      JWT_SECRET: ${JWT_SECRET:-rodic_compose_development_secret_change_before_deploy}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-90d}
+      ENGINEER_REGISTRATION_KEY: ${ENGINEER_REGISTRATION_KEY:-}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3001}
+      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
+      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
+      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "require('http').get('http://127.0.0.1:3000/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  seed:
+    build: .
+    depends_on:
+      api:
+        condition: service_healthy
+    command: ["npm", "run", "seed"]
+    environment:
+      MONGODB_URI: mongodb://mongodb:27017/rodic_assignment
+
+volumes:
+  mongo_data:

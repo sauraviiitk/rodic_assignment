@@ -1,0 +1,8 @@
+.env
+backend/.env
+frontend/.env
+mobile/.env
+node_modules/
+dist/
+.expo/
+*.log
