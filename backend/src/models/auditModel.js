@@ -10,7 +10,7 @@ const auditSchema = new mongoose.Schema(
       enum: [
         'create', 'update', 'submit', 'status_change', 'photo_add', 'photo_remove',
         'photo_upload', 'sync', 'reject', 'approve', 'resubmit',
-        'conflict_resolution', 'flag_phone_clock', 'flag_late_sync',
+        'conflict_resolution', 'flag_phone_clock', 'flag_late_sync', 'inspection_notes',
       ],
       required: true,
     },
@@ -22,5 +22,31 @@ const auditSchema = new mongoose.Schema(
   },
   { timestamps: { createdAt: true, updatedAt: false } }
 );
+
+const immutableAuditError = () =>
+  new Error('Audit records are immutable and cannot be changed or deleted');
+
+auditSchema.pre('save', function () {
+  if (!this.isNew) throw immutableAuditError();
+});
+
+for (const operation of [
+  'updateOne',
+  'updateMany',
+  'replaceOne',
+  'findOneAndUpdate',
+  'findOneAndReplace',
+  'deleteOne',
+  'deleteMany',
+  'findOneAndDelete',
+]) {
+  auditSchema.pre(operation, function () {
+    throw immutableAuditError();
+  });
+}
+
+auditSchema.pre('deleteOne', { document: true, query: false }, function () {
+  throw immutableAuditError();
+});
 
 module.exports = mongoose.model('AuditLog', auditSchema);

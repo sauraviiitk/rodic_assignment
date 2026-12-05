@@ -23,8 +23,8 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
   const insets = useSafeAreaInsets();
   const { login, isLoading, error, clearError } = useAuth();
 
-  const [employeeId, setEmployeeId] = useState('RODIC-ENG-102');
-  const [password, setPassword] = useState('rodic2026');
+  const [employeeId, setEmployeeId] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [showForgotInfo, setShowForgotInfo] = useState(false);
@@ -35,8 +35,8 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
   const handleLogin = async () => {
     setLocalError(null);
     clearError();
-    if (!employeeId.trim() || password.trim().length < 4) {
-      setLocalError('Employee ID or password did not match. Try RODIC-ENG-102 / rodic2026.');
+    if (!employeeId.trim() || !password) {
+      setLocalError('Enter your company email and password.');
       return;
     }
 
@@ -96,7 +96,7 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
             )}
 
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Employee ID or Email</Text>
+              <Text style={styles.label}>Company Email</Text>
               <View style={styles.inputWrap}>
                 <MaterialIcons
                   name="badge"
@@ -108,7 +108,7 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
                   value={employeeId}
                   onChangeText={setEmployeeId}
                   autoCapitalize="none"
-                  placeholder="RODIC-ENG-102 or email"
+                  placeholder="name@company.com"
                   placeholderTextColor={MOBILE_THEME.colors.secondaryText}
                   style={styles.input}
                 />
@@ -170,16 +170,7 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
               </Text>
             </TouchableOpacity>
 
-            <View style={styles.demoRow}>
-              <Text style={styles.demoHint}>Demo: RODIC-ENG-102 / rodic2026</Text>
-              <TouchableOpacity
-                onPress={() =>
-                  setLocalError('Employee ID or password did not match. Try RODIC-ENG-102 / rodic2026.')
-                }
-              >
-                <Text style={styles.testErrorLink}>Test Error State</Text>
-              </TouchableOpacity>
-            </View>
+            <Text style={styles.loginHelp}>Use the credentials issued by your administrator.</Text>
           </View>
 
           {showForgotInfo && (
@@ -205,7 +196,7 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
         </View>
 
         <Text style={styles.footer}>
-          Rodic Consultants • National Highway Development Project
+          Rodic Consultants • Site Inspection
         </Text>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -376,22 +367,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: MOBILE_THEME.colors.onAccentOrange,
   },
-  demoRow: {
+  loginHelp: {
     paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: MOBILE_THEME.colors.border,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  demoHint: {
     fontSize: 12,
     color: MOBILE_THEME.colors.secondaryText,
-  },
-  testErrorLink: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: MOBILE_THEME.colors.onErrorContainer,
+    textAlign: 'center',
   },
   infoCard: {
     backgroundColor: MOBILE_THEME.colors.lightBlue,

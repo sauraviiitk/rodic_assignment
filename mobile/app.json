@@ -20,11 +20,14 @@
     "android": {
       "package": "com.rodicconsultants.siteinspection",
       "permissions": [
-        "CAMERA",
-        "ACCESS_FINE_LOCATION",
-        "ACCESS_COARSE_LOCATION",
-        "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE"
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "plugins": [
@@ -35,12 +38,27 @@
           "locationWhenInUsePermission": "Allow Rodic Site Inspection to capture GPS coordinates at inspection time."
         }
       ],
+      "expo-notifications",
       [
         "expo-image-picker",
         {
           "cameraPermission": "Allow Rodic Site Inspection to take site inspection photos."
         }
+      ],
+      "expo-font",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "kotlinVersion": "1.9.25"
+          }
+        }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "1343626b-e38d-4b78-9482-0c5336d0bf9a"
+      }
+    }
   }
 }

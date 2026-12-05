@@ -1,3 +1,4 @@
+import axios from 'axios';
 import { MAX_SYNC_RETRIES } from '@/config/constants';
 import * as rfidService from './rfidService';
 import { uploadPhotoToServer } from './photoService';
@@ -8,18 +9,39 @@ export interface SyncBatchResult {
   syncedCount: number;
   failedCount: number;
   conflictDetected: boolean;
+  conflicts: Array<{ inspectionUuid: string; rfiId: string; ruleApplied: string }>;
   photoUpdates: LocalPhoto[];
+}
+
+/**
+ * Network outages, timeouts and server errors are transient: a saved inspection
+ * must keep retrying until it reaches the server, however long the phone was
+ * offline. Only rejections from the API (4xx) count toward MAX_SYNC_RETRIES.
+ */
+export function isTransientSyncError(error: unknown): boolean {
+  if (!axios.isAxiosError(error)) return false;
+  const status = error.response?.status;
+  return status === undefined || status >= 500 || status === 408 || status === 429;
+}
+
+/** An item the sync loop should still attempt automatically. */
+export function isRetryable(item: SyncOutboxItem): boolean {
+  if (item.status === 'success') return false;
+  if (item.status !== 'failed') return true;
+  return Boolean(item.lastErrorTransient) || item.retryCount < MAX_SYNC_RETRIES;
 }
 
 export async function processSyncQueue(
   outbox: SyncOutboxItem[],
   isDemoSession: boolean,
-  loadLocalPhoto: (id: string) => Promise<LocalPhoto | undefined>,
-  saveLocalPhoto: (photo: LocalPhoto) => Promise<void>
+  ownerId: string,
+  loadLocalPhoto: (id: string, ownerId: string) => Promise<LocalPhoto | undefined>,
+  saveLocalPhoto: (photo: LocalPhoto, ownerId: string) => Promise<void>
 ): Promise<SyncBatchResult> {
   let syncedCount = 0;
   let failedCount = 0;
   let conflictDetected = false;
+  const conflicts: SyncBatchResult['conflicts'] = [];
   const updatedOutbox: SyncOutboxItem[] = [];
   const photoUpdates: LocalPhoto[] = [];
 
@@ -29,7 +51,7 @@ export async function processSyncQueue(
       continue;
     }
 
-    if (item.retryCount >= MAX_SYNC_RETRIES && item.status === 'failed') {
+    if (!isRetryable(item)) {
       updatedOutbox.push(item);
       failedCount += 1;
       continue;
@@ -47,9 +69,8 @@ export async function processSyncQueue(
     }
 
     try {
-      let localVersion = item.localVersion;
       for (const photoId of item.photoIds) {
-        const photo = await loadLocalPhoto(photoId);
+        const photo = await loadLocalPhoto(photoId, ownerId);
         if (!photo) throw new Error(`Local photo ${photoId} is unavailable; inspection sync was not sent`);
         if (photo.uploadStatus === 'success') {
           photoUpdates.push(photo);
@@ -61,7 +82,7 @@ export async function processSyncQueue(
           uploadStatus: 'pending',
           uploadAttempts: photo.uploadAttempts + 1,
         };
-        await saveLocalPhoto(uploadingPhoto);
+        await saveLocalPhoto(uploadingPhoto, ownerId);
         try {
           const uploaded = await uploadPhotoToServer(uploadingPhoto);
           const savedPhoto: LocalPhoto = {
@@ -69,12 +90,11 @@ export async function processSyncQueue(
             uploadStatus: 'success',
             remoteUrl: uploaded.url,
           };
-          await saveLocalPhoto(savedPhoto);
+          await saveLocalPhoto(savedPhoto, ownerId);
           photoUpdates.push(savedPhoto);
-          localVersion = uploaded.serverVersion;
         } catch (error) {
           const failedPhoto: LocalPhoto = { ...uploadingPhoto, uploadStatus: 'failed' };
-          await saveLocalPhoto(failedPhoto);
+          await saveLocalPhoto(failedPhoto, ownerId);
           photoUpdates.push(failedPhoto);
           throw error;
         }
@@ -83,21 +103,32 @@ export async function processSyncQueue(
       const result = await rfidService.syncInspectionToServer({
         rfiId: item.rfiId,
         inspectionUuid: item.inspectionUuid,
-        localVersion,
+        localVersion: item.localVersion,
         decision: item.decision,
         reason: item.reason,
+        notes: item.notes,
+        gpsLocation: item.gpsLocation,
         phoneTime: item.phoneTime,
+        trustedTimeProof: item.trustedTimeProof,
         photoUuids: item.photoIds,
       });
 
       if (result.conflictDetected) {
         conflictDetected = true;
+        conflicts.push({
+          inspectionUuid: item.inspectionUuid,
+          rfiId: item.rfiId,
+          ruleApplied: result.ruleApplied || 'Concurrent change detected; server version retained.',
+        });
       }
       syncedCount += 1;
       updatedOutbox.push({
         ...item,
         status: 'success',
+        conflictDetected: result.conflictDetected || item.conflictDetected,
+        conflictRuleApplied: result.ruleApplied || item.conflictRuleApplied,
         errorMessage: undefined,
+        lastErrorTransient: undefined,
         completedAt: new Date().toISOString(),
       });
     } catch (err) {
@@ -106,10 +137,11 @@ export async function processSyncQueue(
         ...item,
         status: 'failed',
         retryCount: item.retryCount + 1,
+        lastErrorTransient: isTransientSyncError(err),
         errorMessage: err instanceof Error ? err.message : 'Sync failed',
       });
     }
   }
 
-  return { updatedOutbox, syncedCount, failedCount, conflictDetected, photoUpdates };
+  return { updatedOutbox, syncedCount, failedCount, conflictDetected, conflicts, photoUpdates };
 }

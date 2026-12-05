@@ -54,7 +54,7 @@ exports.uploadPhoto = async (photoBuffer, publicId, contentType = 'image/jpeg') 
       {
         public_id: publicId,
         folder: 'rodic_assignment/rfi_photos',
-        overwrite: false,
+        overwrite: true,
         unique_filename: false,
         transformation: [{ width: 1920, crop: 'limit', quality: 'auto:good', fetch_format: 'auto' }],
       }

@@ -1,6 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { extractApiError } from '@/config/api';
 import * as authService from '@/services/authService';
+import {
+  registerBackgroundSync,
+  unregisterBackgroundSync,
+} from '@/services/backgroundSync';
+import { unregisterPushNotifications } from '@/services/pushNotifications';
 import type { MobileUser } from '@/types';
 
 interface AuthContextValue {
@@ -30,11 +35,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let mounted = true;
     authService
       .getCachedSession()
-      .then((session) => {
+      .then(async (session) => {
         if (!mounted || !session) return;
+        if (session.isDemo) {
+          await authService.logout();
+          return;
+        }
         setUser(session.user);
         setToken(session.token);
         setIsDemo(Boolean(session.isDemo));
+      })
+      .catch((error: unknown) => {
+        console.error('Unable to restore the saved sign-in session', error);
       })
       .finally(() => {
         if (mounted) setIsInitializing(false);
@@ -43,6 +55,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       mounted = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!user || !token || isDemo) return;
+    void registerBackgroundSync().catch((error: unknown) => {
+      console.error('Unable to register background sync task', error);
+    });
+  }, [user, token, isDemo]);
 
   const login = useCallback(async (identifier: string, password: string) => {
     setIsLoading(true);
@@ -55,7 +74,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       const msg = extractApiError(
         err,
-        'Employee ID or password did not match. Try RODIC-ENG-102 / rodic2026.'
+        'The supplied email or password was not accepted.'
       );
       setError(msg);
       throw err;
@@ -65,6 +84,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const logout = useCallback(async () => {
+    await unregisterPushNotifications().catch((error: unknown) => {
+      console.error('Unable to unregister this device from push notifications', error);
+    });
+    await unregisterBackgroundSync().catch((error: unknown) => {
+      console.error('Unable to unregister background sync', error);
+    });
     await authService.logout();
     setUser(null);
     setToken(null);

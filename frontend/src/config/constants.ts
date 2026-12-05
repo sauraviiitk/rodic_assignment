@@ -61,7 +61,8 @@ export const ENGINEER_DIRECTORY = [
   },
 ] as const;
 
-export const EDITABLE_STATUSES: ReadonlyArray<RFIStatus> = ['Draft', 'Submitted'];
+// Editable until inspection starts; a rejected RFI can be corrected before resubmission.
+export const EDITABLE_STATUSES: ReadonlyArray<RFIStatus> = ['Draft', 'Submitted', 'Rejected'];
 
 export const ALL_STATUSES: ReadonlyArray<RFIStatus> = [
   'Draft',

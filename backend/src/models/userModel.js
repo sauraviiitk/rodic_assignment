@@ -33,6 +33,7 @@ const userSchema = new mongoose.Schema(
       enum: ['contractor', 'engineer'],
       required: true,
     },
+    pushTokens: { type: [String], default: [], select: false },
   },
   {
     timestamps: true,

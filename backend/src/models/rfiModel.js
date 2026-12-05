@@ -1,6 +1,25 @@
 const mongoose = require('mongoose');
 const AuditLog = require('./auditModel');
 
+const inspectionSchema = new mongoose.Schema(
+  {
+    inspectionUuid: { type: String, required: true },
+    engineer: { type: mongoose.Schema.ObjectId, ref: 'User', required: true },
+    decision: { type: String, enum: ['Approved', 'Rejected'] },
+    decisionReason: String,
+    notes: String,
+    gpsLocation: { lat: Number, lng: Number },
+    phoneTime: Date,
+    serverReceiveTime: { type: Date, required: true },
+    photoIds: { type: [String], default: [] },
+    localVersion: Number,
+    serverVersion: { type: Number, required: true },
+    conflictDetected: { type: Boolean, default: false },
+    ruleApplied: String,
+  },
+  { _id: false }
+);
+
 const photoSchema = new mongoose.Schema(
   {
     id: { type: String, required: true },
@@ -48,7 +67,9 @@ const rfiSchema = new mongoose.Schema(
     inspectedAt: Date,
     decidedAt: Date,
     gpsLocation: { lat: Number, lng: Number },
+    inspectionNotes: { type: String, maxlength: 5000 },
     photos: { type: [photoSchema], default: [] },
+    inspectionHistory: { type: [inspectionSchema], default: [] },
     inspectionUuid: { type: String, unique: true, sparse: true },
     inspectionUuidHistory: { type: [String], default: [] },
     version: { type: Number, default: 0 },

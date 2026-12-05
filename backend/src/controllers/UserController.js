@@ -129,8 +129,68 @@ exports.getMe = async (req, res, next) => {
     res.status(200).json({
       status: 'success',
       data: {
-        user: req.user,
+        user: safeUser(req.user),
       },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.registerPushToken = async (req, res, next) => {
+  try {
+    const { token } = req.body;
+    if (
+      typeof token !== 'string' ||
+      !/^(?:ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]+\]$/.test(token)
+    ) {
+      return res.status(400).json({ status: 'fail', message: 'A valid Expo push token is required' });
+    }
+
+    await User.updateOne({ _id: req.user._id }, { $addToSet: { pushTokens: token } });
+    res.status(200).json({ status: 'success' });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.unregisterPushToken = async (req, res, next) => {
+  try {
+    const { token } = req.body;
+    if (
+      typeof token !== 'string' ||
+      !/^(?:ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_-]+\]$/.test(token)
+    ) {
+      return res.status(400).json({ status: 'fail', message: 'A valid Expo push token is required' });
+    }
+
+    await User.updateOne({ _id: req.user._id }, { $pull: { pushTokens: token } });
+    res.status(200).json({ status: 'success' });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.createTimeProof = async (req, res, next) => {
+  try {
+    const phoneTime = new Date(req.body.phoneTime);
+    if (!req.body.phoneTime || Number.isNaN(phoneTime.getTime())) {
+      return res.status(400).json({ status: 'fail', message: 'A valid phoneTime is required' });
+    }
+
+    const serverTime = new Date();
+    const timeProof = jwt.sign(
+      {
+        type: 'phone-clock-reference',
+        sub: String(req.user._id),
+        phoneTime: phoneTime.toISOString(),
+        serverTime: serverTime.toISOString(),
+      },
+      process.env.JWT_SECRET
+    );
+    res.status(200).json({
+      status: 'success',
+      data: { timeProof, phoneTime: phoneTime.toISOString(), serverTime: serverTime.toISOString() },
     });
   } catch (err) {
     next(err);

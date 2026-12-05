@@ -42,11 +42,14 @@ export interface MobileRFI {
   inspectedAt?: string;
   decidedAt?: string;
   gpsLocation?: GPSLocation;
+  inspectionNotes?: string;
   photos: LocalPhoto[];
   inspectionUuid?: string;
   version: number;
   resubmissionCount: number;
   phoneTime?: string;
+  hasConflict?: boolean;
+  conflictMessage?: string;
   serverReceiveTime?: string;
   clockOffset?: number;
   lateSync?: boolean;
@@ -55,7 +58,6 @@ export interface MobileRFI {
   overdueHours?: number;
   daysOverdue: number;
   syncStatus: SyncStatus;
-  hasConflict?: boolean;
   conflictDetails?: ConflictRecord;
   createdAt: string;
   updatedAt: string;
@@ -72,10 +74,16 @@ export interface SyncOutboxItem {
   notes?: string;
   gpsLocation?: GPSLocation;
   phoneTime: string;
+  trustedTimeProof?: string;
+  conflictDetected?: boolean;
+  conflictRuleApplied?: string;
+  conflictNotificationSent?: boolean;
   photoIds: string[];
   status: 'pending' | 'in_progress' | 'success' | 'failed';
   retryCount: number;
   errorMessage?: string;
+  /** True when the last failure was a network/server outage that must keep retrying. */
+  lastErrorTransient?: boolean;
   createdAt: string;
   completedAt?: string;
 }

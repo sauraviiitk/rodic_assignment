@@ -3,7 +3,7 @@ import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { AppHeader } from '@/components/AppHeader';
 import { APP_VERSION } from '@/config/constants';
 import { MOBILE_THEME } from '@/config/theme';
@@ -23,23 +23,42 @@ type Props = CompositeScreenProps<
 export const ProfileSettingsScreen: React.FC<Props> = ({ navigation }) => {
   const { user, logout } = useAuth();
   const [storage, setStorage] = useState<StorageSummary>({
-    freeMb: 84.0,
-    isLowStorage: true,
-    photosMb: 118.4,
-    sqliteMb: 24.1,
-    removableCacheMb: 14.0,
+    freeMb: 0,
+    isLowStorage: false,
+    photosMb: 0,
+    sqliteMb: 0,
+    removableCacheMb: 0,
   });
+  const [storageError, setStorageError] = useState<string | null>(null);
   const [cacheClearedMsg, setCacheClearedMsg] = useState(false);
   const [autoSync, setAutoSync] = useState(true);
   const [overdueAlerts, setOverdueAlerts] = useState(true);
 
   useEffect(() => {
-    void getDeviceStorageSummary().then(setStorage);
+    let active = true;
+    void getDeviceStorageSummary()
+      .then((summary) => {
+        if (active) setStorage(summary);
+      })
+      .catch((error: unknown) => {
+        console.error('Unable to read device storage metrics', error);
+        if (active) setStorageError('Device storage information is unavailable.');
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleClearCache = async () => {
-    await clearSafelyRemovableCache();
-    setCacheClearedMsg(true);
+    try {
+      await clearSafelyRemovableCache();
+      setStorage(await getDeviceStorageSummary());
+      setCacheClearedMsg(true);
+      setStorageError(null);
+    } catch (error) {
+      console.error('Unable to clear removable cache files', error);
+      Alert.alert('Cache not cleared', 'Some temporary cache files could not be removed.');
+    }
   };
 
   const handleLogout = async () => {
@@ -68,9 +87,9 @@ export const ProfileSettingsScreen: React.FC<Props> = ({ navigation }) => {
             <Text style={styles.avatarText}>{initials}</Text>
           </View>
           <View style={styles.identityInfo}>
-            <Text style={styles.name}>{user?.name || 'Amit Sharma'}</Text>
-            <Text style={styles.designation}>{user?.designation || 'Senior Site Engineer'}</Text>
-            <Text style={styles.empCode}>{user?.employeeCode || 'RODIC-ENG-102'}</Text>
+            <Text style={styles.name}>{user?.name || 'Signed-in user'}</Text>
+            <Text style={styles.designation}>{user?.designation || user?.role || 'Engineer'}</Text>
+            <Text style={styles.empCode}>{user?.employeeCode || 'Employee code not provided'}</Text>
             <Text style={styles.email} numberOfLines={1}>
               {user?.email || 'amit.sharma@rodicconsultants.com'}
             </Text>
@@ -82,7 +101,7 @@ export const ProfileSettingsScreen: React.FC<Props> = ({ navigation }) => {
           <View>
             <Text style={styles.projectLabel}>Assigned Project</Text>
             <Text style={styles.projectValue}>
-              {user?.projectName || 'National Highway Development Project'}
+              {user?.projectName || 'Project information not available'}
             </Text>
           </View>
           <MaterialIcons name="engineering" size={22} color={MOBILE_THEME.colors.primary} />
@@ -141,6 +160,7 @@ export const ProfileSettingsScreen: React.FC<Props> = ({ navigation }) => {
             </Text>
           </TouchableOpacity>
 
+          {storageError && <Text style={styles.cacheClearedText}>{storageError}</Text>}
           {cacheClearedMsg && (
             <Text style={styles.cacheClearedText}>
               Removable image thumbnails cleared. All unsynced inspections remain safely preserved.

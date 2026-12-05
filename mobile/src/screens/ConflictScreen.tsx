@@ -13,7 +13,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'ConflictResolution'>;
 export const ConflictScreen: React.FC<Props> = ({ navigation, route }) => {
   const { rfis } = useMobileRFI();
   const rfi = rfis.find((item) => item._id === route.params.rfiId);
-  const conflict = rfi?.conflictDetails ?? rfis.find((item) => item.conflictDetails)?.conflictDetails;
+  const conflict = rfi?.conflictDetails;
 
   return (
     <View style={styles.screen}>
@@ -38,17 +38,18 @@ export const ConflictScreen: React.FC<Props> = ({ navigation, route }) => {
           />
           <View style={styles.alertTextWrap}>
             <Text style={styles.alertTitle}>
-              Another engineer has submitted an inspection decision for this RFI.
+              {rfi?.conflictMessage || 'A concurrent change was detected for this RFI.'}
             </Text>
             <Text style={styles.alertSub}>
-              Both inspection records and photo evidence are preserved below for audit
-              transparency.
+              {conflict
+                ? 'Both inspection records and photo evidence are preserved below for audit transparency.'
+                : 'The server version and applied conflict rule are recorded in the RFI audit history.'}
             </Text>
           </View>
         </View>
 
         {/* Variant A Policy Resolution */}
-        <ConflictBanner />
+        {conflict && <ConflictBanner />}
 
         {conflict && (
           <>

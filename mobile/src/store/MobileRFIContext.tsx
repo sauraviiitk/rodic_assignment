@@ -8,6 +8,7 @@ import {
 import * as localDb from '@/services/localDb';
 import * as rfidService from '@/services/rfidService';
 import * as syncService from '@/services/syncService';
+import { registerPushNotifications } from '@/services/pushNotifications';
 import { useAuth } from './AuthContext';
 import { generateOutboxId } from '@/utils/uuid';
 import type {
@@ -47,32 +48,75 @@ interface MobileRFIContextValue {
 const MobileRFIContext = createContext<MobileRFIContextValue | null>(null);
 
 export const MobileRFIProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { isAuthenticated, isDemo } = useAuth();
-  const [rfis, setRfis] = useState<MobileRFI[]>(INITIAL_OFFLINE_RFIS);
-  const [outbox, setOutbox] = useState<SyncOutboxItem[]>(INITIAL_SYNC_OUTBOX);
-  const [notifications, setNotifications] = useState<MobileNotification[]>(INITIAL_NOTIFICATIONS);
+  const { isAuthenticated, isDemo, isInitializing, user } = useAuth();
+  const [rfis, setRfis] = useState<MobileRFI[]>([]);
+  const [outbox, setOutbox] = useState<SyncOutboxItem[]>([]);
+  const [notifications, setNotifications] = useState<MobileNotification[]>([]);
   const [isOnline, setIsOnline] = useState<boolean>(false);
   const [manualOfflineOverride, setManualOfflineOverride] = useState<boolean | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncedLabel, setLastSyncedLabel] = useState('Today, 09:30 AM');
   const [dbReady, setDbReady] = useState(false);
+  const [trustedTimeProof, setTrustedTimeProof] = useState<string | null>(null);
 
   useEffect(() => {
+    if (isInitializing) return;
+    if (!user) {
+      setRfis([]);
+      setOutbox([]);
+      setNotifications([]);
+      setTrustedTimeProof(null);
+      setDbReady(true);
+      return;
+    }
+
+    setDbReady(false);
+    setRfis([]);
+    setOutbox([]);
+    setNotifications([]);
     let mounted = true;
     localDb
       .initializeOfflineDatabase()
       .then(async () => {
-        const cachedRfis = await localDb.loadCachedRFIs();
-        const cachedOutbox = await localDb.loadSyncOutbox();
+        const cachedRfis = await localDb.loadCachedRFIs(user._id);
+        const cachedOutbox = await localDb.loadSyncOutbox(user._id);
+        const cachedTimeProof = await localDb.loadTrustedTimeProof(user._id);
+        const demoRfiIds = new Set(INITIAL_OFFLINE_RFIS.map((rfi) => rfi._id));
+        const demoOutboxIds = new Set(INITIAL_SYNC_OUTBOX.map((item) => item.id));
+        const availableRfis = isDemo
+          ? cachedRfis
+          : cachedRfis.filter((rfi) => !demoRfiIds.has(rfi._id));
+        const availableOutbox = isDemo
+          ? cachedOutbox
+          : cachedOutbox.filter((item) => !demoOutboxIds.has(item.id));
         if (!mounted) return;
-        if (cachedRfis.length > 0) {
-          setRfis(cachedRfis);
-        } else {
-          await localDb.saveCachedRFIs(INITIAL_OFFLINE_RFIS);
+        setRfis(availableRfis.length > 0 ? availableRfis : isDemo ? INITIAL_OFFLINE_RFIS : []);
+        setOutbox(
+          availableOutbox.length > 0 ? availableOutbox : isDemo ? INITIAL_SYNC_OUTBOX : []
+        );
+        setNotifications(
+          isDemo
+            ? INITIAL_NOTIFICATIONS
+            : availableOutbox
+                .filter((item) => item.conflictDetected)
+                .map((item) => ({
+                  id: item.inspectionUuid,
+                  type: 'conflict' as const,
+                  title: 'Concurrent inspection change',
+                  message: item.conflictRuleApplied || 'The server applied the conflict rule.',
+                  rfiId: item.rfiId,
+                  rfiDisplayId: item.displayId,
+                  timestampLabel: 'Synced',
+                  unread: true,
+                }))
+        );
+        setTrustedTimeProof(cachedTimeProof);
+        if (!isDemo && availableRfis.length !== cachedRfis.length) {
+          await localDb.saveCachedRFIs(availableRfis, user._id);
         }
-        if (cachedOutbox.length > 0) {
-          setOutbox(cachedOutbox);
-        }
+      })
+      .catch((error: unknown) => {
+        console.error('Unable to load the offline inspection database', error);
       })
       .finally(() => {
         if (mounted) setDbReady(true);
@@ -81,7 +125,7 @@ export const MobileRFIProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [isDemo, isInitializing, user]);
 
   useEffect(() => {
     const unsubscribe = NetInfo.addEventListener((state) => {
@@ -90,6 +134,30 @@ export const MobileRFIProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     });
     return () => unsubscribe();
   }, [manualOfflineOverride]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !isOnline || isDemo) return;
+    void registerPushNotifications().catch((error: unknown) => {
+      console.error('Unable to register push notifications for this device', error);
+    });
+  }, [isAuthenticated, isOnline, isDemo]);
+
+  useEffect(() => {
+    if (!dbReady || !isAuthenticated || !isOnline || isDemo || !user) return;
+    let active = true;
+    void rfidService
+      .fetchTrustedTimeProof()
+      .then(async (proof) => {
+        await localDb.saveTrustedTimeProof(user._id, proof);
+        if (active) setTrustedTimeProof(proof);
+      })
+      .catch((error: unknown) => {
+        console.warn('Unable to refresh the trusted server-time reference', error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [dbReady, isAuthenticated, isOnline, isDemo, user]);
 
   const toggleSimulatedOffline = useCallback(() => {
     setIsOnline((prev) => {
@@ -100,26 +168,29 @@ export const MobileRFIProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const refreshRFIs = useCallback(async () => {
-    if (!isAuthenticated || !isOnline || isDemo) return;
+    if (!isAuthenticated || !isOnline || isDemo || !user) return;
     try {
       const remote = await rfidService.fetchAssignedRFIs();
-      if (remote.length > 0) {
-        const pendingRfiIds = new Set(
-          outbox.filter((item) => item.status !== 'success').map((item) => item.rfiId)
-        );
-        setRfis((prev) => {
-          const localPendingMap = new Map(
-            prev.filter((r) => pendingRfiIds.has(r._id)).map((r) => [r._id, r])
-          );
-          const merged = remote.map((r) => localPendingMap.get(r._id) ?? r);
-          void localDb.saveCachedRFIs(merged);
-          return merged;
+      const pendingRfiIds = new Set(
+        outbox.filter((item) => item.status !== 'success').map((item) => item.rfiId)
+      );
+      setRfis((prev) => {
+        const localPending = prev.filter((r) => pendingRfiIds.has(r._id));
+        const localPendingMap = new Map(localPending.map((r) => [r._id, r]));
+        const remoteIds = new Set(remote.map((r) => r._id));
+        const merged = [
+          ...remote.map((r) => localPendingMap.get(r._id) ?? r),
+          ...localPending.filter((r) => !remoteIds.has(r._id)),
+        ];
+        void localDb.saveCachedRFIs(merged, user._id).catch((error: unknown) => {
+          console.error('Unable to persist refreshed RFIs locally', error);
         });
-      }
-    } catch {
-      // Keep local SQLite cache if server unreachable
+        return merged;
+      });
+    } catch (error) {
+      console.warn('Unable to refresh assigned RFIs; keeping the local cache', error);
     }
-  }, [isAuthenticated, isOnline, isDemo, outbox]);
+  }, [isAuthenticated, isOnline, isDemo, outbox, user]);
 
   const saveOfflineInspection = useCallback(
     async (input: SaveInspectionInput): Promise<SyncOutboxItem> => {
@@ -139,6 +210,7 @@ export const MobileRFIProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         notes: input.notes,
         gpsLocation: input.gpsLocation,
         phoneTime: nowIso,
+        trustedTimeProof: trustedTimeProof ?? undefined,
         photoIds: uniquePhotos.map((photo) => photo.id),
         status: 'pending',
         retryCount: 0,
@@ -154,29 +226,33 @@ export const MobileRFIProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           decisionReason: input.reason || input.notes,
           inspectedAt: nowIso,
           gpsLocation: input.gpsLocation ?? r.gpsLocation,
-          photos: uniquePhotos,
+          photos: [...r.photos, ...uniquePhotos],
           inspectionUuid: input.inspectionUuid,
           phoneTime: nowIso,
           syncStatus: 'pending' as const,
           updatedAt: nowIso,
         };
       });
+      const updatedRfi = nextRfis.find((r) => r._id === input.rfiId);
+      if (!user || !updatedRfi) {
+        throw new Error('Cannot save an inspection without an authenticated user and cached RFI');
+      }
 
+      const savedOutboxItem = await localDb.saveInspectionBundle(
+        updatedRfi,
+        outboxItem,
+        uniquePhotos,
+        user._id
+      );
       setRfis(nextRfis);
       setOutbox((prev) => [
-        outboxItem,
+        savedOutboxItem,
         ...prev.filter((item) => item.inspectionUuid !== input.inspectionUuid),
       ]);
 
-      await localDb.saveCachedRFIs(nextRfis);
-      await localDb.upsertOutboxItem(outboxItem);
-      for (const photo of uniquePhotos) {
-        await localDb.saveLocalPhotoRecord(photo);
-      }
-
-      return outboxItem;
+      return savedOutboxItem;
     },
-    [rfis]
+    [rfis, trustedTimeProof, user]
   );
 
   const runSync = useCallback(
@@ -186,12 +262,19 @@ export const MobileRFIProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         const result = await syncService.processSyncQueue(
           itemsToProcess,
           isDemo,
+          user?._id ?? '',
           localDb.loadLocalPhoto,
           localDb.saveLocalPhotoRecord
         );
-        setOutbox(result.updatedOutbox);
-        for (const item of result.updatedOutbox) {
-          await localDb.upsertOutboxItem(item);
+        const conflictIds = new Set(result.conflicts.map((conflict) => conflict.inspectionUuid));
+        const savedOutbox = result.updatedOutbox.map((item) =>
+          conflictIds.has(item.inspectionUuid)
+            ? { ...item, conflictNotificationSent: true }
+            : item
+        );
+        setOutbox(savedOutbox);
+        for (const item of savedOutbox) {
+          if (user) await localDb.upsertOutboxItem(item, user._id);
         }
 
         const updatedPhotos = new Map(result.photoUpdates.map((photo) => [photo.id, photo]));
@@ -208,7 +291,27 @@ export const MobileRFIProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         });
         if (result.photoUpdates.length > 0 || result.syncedCount > 0) {
           setRfis(nextRfis);
-          await localDb.saveCachedRFIs(nextRfis);
+          if (user) await localDb.saveCachedRFIs(nextRfis, user._id);
+        }
+
+        if (result.conflicts.length > 0) {
+          setNotifications((prev) => {
+            const existingIds = new Set(prev.map((item) => item.id));
+            const newNotifications = result.conflicts
+              .filter((conflict) => !existingIds.has(conflict.inspectionUuid))
+              .map((conflict) => ({
+                id: conflict.inspectionUuid,
+                type: 'conflict' as const,
+                title: 'Concurrent inspection change',
+                message: conflict.ruleApplied,
+                rfiId: conflict.rfiId,
+                rfiDisplayId:
+                  rfis.find((rfi) => rfi._id === conflict.rfiId)?.displayId ?? conflict.rfiId,
+                timestampLabel: 'Just now',
+                unread: true,
+              }));
+            return [...newNotifications, ...prev];
+          });
         }
 
         if (result.syncedCount > 0) {
@@ -218,7 +321,7 @@ export const MobileRFIProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setIsSyncing(false);
       }
     },
-    [isDemo, rfis]
+    [isDemo, rfis, user]
   );
 
   const triggerSyncNow = useCallback(async () => {
@@ -236,8 +339,30 @@ export const MobileRFIProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   useEffect(() => {
     if (!dbReady || !isAuthenticated || !isOnline || isSyncing) return;
     const hasPending = outbox.some((item) => item.status === 'pending');
-    if (hasPending && !isDemo) {
-      void runSync(outbox);
+    const hasRetryableFailure = outbox.some(
+      (item) => item.status === 'failed' && syncService.isRetryable(item)
+    );
+    if ((hasPending || hasRetryableFailure) && !isDemo) {
+      const retryDelay = hasPending
+    ? 0
+    : Math.min(
+        60000,
+        Math.pow(
+          2,
+          Math.min(
+            6,
+            Math.min(
+              ...outbox
+                .filter((item) => item.status === 'failed' && syncService.isRetryable(item))
+                .map((item) => item.retryCount)
+            )
+          )
+        ) * 1000
+      );
+      const timer = setTimeout(() => {
+    void runSync(outbox);
+      }, retryDelay);
+      return () => clearTimeout(timer);
     }
   }, [dbReady, isAuthenticated, isOnline, isSyncing, isDemo, outbox, runSync]);
 

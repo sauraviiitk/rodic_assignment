@@ -1,8 +1,24 @@
 import * as ImagePicker from 'expo-image-picker';
 import { useCallback, useState } from 'react';
 import { Alert } from 'react-native';
+import * as FileSystem from 'expo-file-system';
+import { LOW_STORAGE_THRESHOLD_MB } from '@/config/constants';
 import { processAndSaveLocalPhoto } from '@/services/photoService';
 import type { LocalPhoto } from '@/types';
+
+async function warnIfStorageIsLow(): Promise<void> {
+  try {
+    const freeBytes = await FileSystem.getFreeDiskStorageAsync();
+    if (freeBytes < LOW_STORAGE_THRESHOLD_MB * 1024 * 1024) {
+      Alert.alert(
+        'Low device storage',
+        'Free up storage before capturing more photos. Saved inspections and pending uploads are kept.'
+      );
+    }
+  } catch (error) {
+    console.warn('Unable to check free storage before capturing a photo', error);
+  }
+}
 
 export function useCamera(rfiId: string, inspectionId: string) {
   const [isCapturing, setIsCapturing] = useState(false);
@@ -10,6 +26,7 @@ export function useCamera(rfiId: string, inspectionId: string) {
   const takePhoto = useCallback(async (): Promise<LocalPhoto | null> => {
     setIsCapturing(true);
     try {
+      await warnIfStorageIsLow();
       const perm = await ImagePicker.requestCameraPermissionsAsync();
       if (!perm.granted) {
         Alert.alert(
@@ -34,6 +51,12 @@ export function useCamera(rfiId: string, inspectionId: string) {
         asset.width,
         asset.height
       );
+    } catch (error) {
+      Alert.alert(
+        'Photo not saved',
+        error instanceof Error ? error.message : 'Unable to resize and save the photo.'
+      );
+      return null;
     } finally {
       setIsCapturing(false);
     }
@@ -42,6 +65,7 @@ export function useCamera(rfiId: string, inspectionId: string) {
   const pickFromGallery = useCallback(async (): Promise<LocalPhoto | null> => {
     setIsCapturing(true);
     try {
+      await warnIfStorageIsLow();
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
         Alert.alert(
@@ -65,6 +89,12 @@ export function useCamera(rfiId: string, inspectionId: string) {
         asset.width,
         asset.height
       );
+    } catch (error) {
+      Alert.alert(
+        'Photo not saved',
+        error instanceof Error ? error.message : 'Unable to resize and save the photo.'
+      );
+      return null;
     } finally {
       setIsCapturing(false);
     }

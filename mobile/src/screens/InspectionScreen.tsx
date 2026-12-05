@@ -40,14 +40,13 @@ export const InspectionScreen: React.FC<Props> = ({ navigation, route }) => {
     inspectionUuid
   );
 
-  const [notes, setNotes] = useState(
-    'GSB layer compacted uniformly across CH 12+500 to 12+750. Edge shoulder compaction verified with 10-ton vibratory roller; moisture content within OMC range.'
-  );
-  const [photos, setPhotos] = useState<LocalPhoto[]>(rfi?.photos ?? []);
+  const [notes, setNotes] = useState('');
+  const [photos, setPhotos] = useState<LocalPhoto[]>([]);
   const [decision, setDecision] = useState<'approve' | 'reject'>('approve');
   const [remarks, setRemarks] = useState('');
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [savedOutboxUuid, setSavedOutboxUuid] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   if (!rfi) {
     return (
@@ -87,16 +86,28 @@ export const InspectionScreen: React.FC<Props> = ({ navigation, route }) => {
 
   const handleConfirmSave = async () => {
     setShowConfirmModal(false);
-    const saved = await saveOfflineInspection({
-      rfiId: rfi._id,
-      inspectionUuid,
-      decision,
-      reason: remarks.trim() || undefined,
-      notes: notes.trim(),
-      gpsLocation: location,
-      photos,
-    });
-    setSavedOutboxUuid(saved.inspectionUuid);
+    setIsSaving(true);
+    try {
+      const saved = await saveOfflineInspection({
+        rfiId: rfi._id,
+        inspectionUuid,
+        decision,
+        reason: remarks.trim() || undefined,
+        notes: notes.trim(),
+        gpsLocation: location,
+        photos,
+      });
+      setSavedOutboxUuid(saved.inspectionUuid);
+    } catch (error) {
+      Alert.alert(
+        'Inspection not saved',
+        error instanceof Error
+          ? error.message
+          : 'Unable to save inspection data to this device. Please try again.'
+      );
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -128,7 +139,7 @@ export const InspectionScreen: React.FC<Props> = ({ navigation, route }) => {
             </View>
             <View style={styles.halfCol}>
               <Text style={styles.dt}>Engineer</Text>
-              <Text style={styles.ddBold}>{user?.name || 'Amit Sharma'}</Text>
+              <Text style={styles.ddBold}>{user?.name || 'Signed-in engineer'}</Text>
             </View>
             <View style={styles.halfCol}>
               <Text style={styles.dt}>Package</Text>
@@ -228,6 +239,7 @@ export const InspectionScreen: React.FC<Props> = ({ navigation, route }) => {
         {/* SECTION F: SAVE INSPECTION */}
         <TouchableOpacity
           onPress={handleOpenSaveModal}
+          disabled={isSaving || Boolean(savedOutboxUuid)}
           style={styles.saveBtn}
           activeOpacity={0.85}
         >
@@ -282,9 +294,12 @@ export const InspectionScreen: React.FC<Props> = ({ navigation, route }) => {
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={() => void handleConfirmSave()}
+                disabled={isSaving}
                 style={styles.modalConfirmBtn}
               >
-                <Text style={styles.modalConfirmText}>Confirm Save</Text>
+                <Text style={styles.modalConfirmText}>
+                  {isSaving ? 'Saving...' : 'Confirm Save'}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>

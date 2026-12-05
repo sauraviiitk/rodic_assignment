@@ -2,6 +2,7 @@ require('dotenv').config();
 const mongoose = require('mongoose');
 const User = require('./src/models/userModel');
 const RFI = require('./src/models/rfiModel');
+const Holiday = require('./src/models/holidayModel');
 
 const sampleRFIs = [
   { package: 'Package A - Northern Section', chainageFrom: 0, chainageTo: 5, layer: 'Subgrade', description: 'Subgrade layer inspection', status: 'Draft' },
@@ -9,6 +10,17 @@ const sampleRFIs = [
   { package: 'Package B - Central Section', chainageFrom: 0, chainageTo: 3, layer: 'Embankment', description: 'Embankment layer inspection', status: 'Inspected' },
   { package: 'Package B - Central Section', chainageFrom: 3, chainageTo: 6, layer: 'WMM', description: 'WMM layer inspection', status: 'Approved', decision: 'Approved' },
   { package: 'Package C - Southern Section', chainageFrom: 10, chainageTo: 12, layer: 'DBM', description: 'DBM layer inspection', status: 'Rejected', decision: 'Rejected', decisionReason: 'Compaction below specification' },
+];
+
+// Variant C: holiday list stored in the database. Dates are the Indian
+// national holidays used by the demo; add/remove rows to change overdue maths.
+const sampleHolidays = [
+  { date: '2026-01-26', name: 'Republic Day' },
+  { date: '2026-03-04', name: 'Holi' },
+  { date: '2026-08-15', name: 'Independence Day' },
+  { date: '2026-10-02', name: 'Gandhi Jayanti' },
+  { date: '2026-11-08', name: 'Diwali' },
+  { date: '2026-12-25', name: 'Christmas' },
 ];
 
 const engineerNames = [
@@ -80,7 +92,15 @@ async function seedDatabase() {
     );
   }
 
-  console.log('Sample users and RFIs are ready. Seed login password: ChangeMe123!');
+  for (const holiday of sampleHolidays) {
+    await Holiday.updateOne(
+      { date: new Date(`${holiday.date}T00:00:00.000Z`) },
+      { $set: { name: holiday.name } },
+      { upsert: true }
+    );
+  }
+
+  console.log('Sample users, RFIs and holidays are ready. Seed login password: ChangeMe123!');
 }
 
 seedDatabase()

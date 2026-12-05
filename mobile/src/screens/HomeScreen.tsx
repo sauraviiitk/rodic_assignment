@@ -34,9 +34,11 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
       ['Inspected', 'Approved', 'Rejected', 'Closed'].includes(r.status)
     ).length;
     const overdue = rfis.filter((r) => r.isOverdue).length;
-    const pendingSyncInspections = outbox.filter((o) => o.status === 'pending').length;
-    const pendingSyncPhotos = outbox
-      .filter((o) => o.status === 'pending')
+    // Everything not yet on the server is waiting to sync, including items
+    // whose last attempt failed and will be retried.
+    const unsynced = outbox.filter((o) => o.status !== 'success');
+    const pendingSyncInspections = unsynced.length;
+    const pendingSyncPhotos = unsynced
       .reduce((acc, item) => acc + item.photoIds.length, 0);
     return {
       total,
@@ -73,7 +75,7 @@ export const HomeScreen: React.FC<Props> = ({ navigation }) => {
             <Text style={styles.greetingSub}>Here is your inspection overview.</Text>
             <View style={styles.badgeRow}>
               <View style={styles.empBadge}>
-                <Text style={styles.empCode}>{user?.employeeCode || 'RODIC-ENG-102'}</Text>
+                <Text style={styles.empCode}>{user?.employeeCode || user?.email || '—'}</Text>
               </View>
               <Text style={styles.projectText} numberOfLines={1}>
                 {user?.projectName || 'NHDP Highway Project'}

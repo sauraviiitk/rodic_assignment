@@ -12,7 +12,9 @@ import type { LocalPhoto } from '@/types';
 const PHOTO_DIR = `${FileSystem.documentDirectory ?? ''}rodic_photos/`;
 
 async function ensurePhotoDir(): Promise<void> {
-  if (!FileSystem.documentDirectory) return;
+  if (!FileSystem.documentDirectory) {
+    throw new Error('Persistent photo storage is unavailable on this device');
+  }
   const info = await FileSystem.getInfoAsync(PHOTO_DIR);
   if (!info.exists) {
     await FileSystem.makeDirectoryAsync(PHOTO_DIR, { intermediates: true });
@@ -44,45 +46,33 @@ export async function processAndSaveLocalPhoto(
     actions.push({ resize: { width: MAX_PHOTO_DIMENSION } });
   }
 
-  let savedUri = sourceUri;
-  let finalWidth = originalWidth;
-  let finalHeight = originalHeight;
-  let sizeBytes = 0;
-
-  try {
-    const manipulated = await ImageManipulator.manipulateAsync(sourceUri, actions, {
-      compress: PHOTO_JPEG_QUALITY,
-      format: ImageManipulator.SaveFormat.JPEG,
+  const manipulated = await ImageManipulator.manipulateAsync(sourceUri, actions, {
+    compress: PHOTO_JPEG_QUALITY,
+    format: ImageManipulator.SaveFormat.JPEG,
+  });
+  await ensurePhotoDir();
+  const targetPath = `${PHOTO_DIR}${fileName}`;
+  await FileSystem.copyAsync({ from: manipulated.uri, to: targetPath });
+  const info = await FileSystem.getInfoAsync(targetPath);
+  if (!info.exists || !('size' in info) || typeof info.size !== 'number' || info.size === 0) {
+    throw new Error('The resized photo could not be saved to persistent device storage');
+  }
+  if (manipulated.uri !== targetPath) {
+    void FileSystem.deleteAsync(manipulated.uri, { idempotent: true }).catch((error: unknown) => {
+      console.warn('Unable to remove the temporary resized photo', error);
     });
-    finalWidth = manipulated.width;
-    finalHeight = manipulated.height;
-
-    await ensurePhotoDir();
-    if (FileSystem.documentDirectory) {
-      const targetPath = `${PHOTO_DIR}${fileName}`;
-      await FileSystem.copyAsync({ from: manipulated.uri, to: targetPath });
-      savedUri = targetPath;
-      const info = await FileSystem.getInfoAsync(targetPath);
-      if (info.exists && 'size' in info && typeof info.size === 'number') {
-        sizeBytes = info.size;
-      }
-    } else {
-      savedUri = manipulated.uri;
-    }
-  } catch {
-    // Keep sourceUri if manipulator unavailable in web preview
   }
 
   return {
     id: photoId,
     inspectionId,
     rfiId,
-    filePath: savedUri,
+    filePath: targetPath,
     fileName,
     capturedAt: new Date().toISOString(),
-    sizeBytes,
-    width: finalWidth,
-    height: finalHeight,
+    sizeBytes: info.size,
+    width: manipulated.width,
+    height: manipulated.height,
     uploadStatus: 'pending',
     uploadAttempts: 0,
     cloudinaryPublicId: photoId,
@@ -94,6 +84,7 @@ export async function uploadPhotoToServer(
 ): Promise<{ url: string; serverVersion: number }> {
   const formData = new FormData();
   formData.append('photoId', photo.id);
+  formData.append('capturedAt', photo.capturedAt);
   formData.append('photo', {
     uri: photo.filePath,
     name: photo.fileName,

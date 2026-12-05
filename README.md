@@ -31,8 +31,8 @@ docker compose down
 |------|------------|----------|
 | Contractor (Web Portal) | `contractor@rodic.com` | `ChangeMe123!` |
 | Site Engineer 1–3 (Mobile / API) | `engineer1@rodic.com` (`engineer2`, `engineer3`) | `ChangeMe123!` |
-| Offline Mobile Demo Mode | `RODIC-ENG-102` | `rodic2026` |
 
+The seeded users are local development fixtures only. The mobile app authenticates against the API; it has no built-in demo login. Do not run the seed script against production. Production users and engineer assignments must exist in the deployed database before they can sign in or see RFIs.
 ---
 
 ## 2. Running Locally Without Docker
@@ -130,20 +130,31 @@ rodic_assignment/
 - **RFI**: `package`, `chainageFrom`, `chainageTo`, `layer` (`Embankment | Subgrade | GSB | WMM | DBM | BC`), `description`, `status` (`Draft → Submitted → Inspected → Approved | Rejected | Closed`), `version`, `resubmissionCount`, `inspectionUuid`, `inspectionUuidHistory[]`, `photos[]`, `gpsLocation`, `phoneTime`, `serverReceiveTime`, `clockOffset`, `lateSync`, `suspiciousClock`, `isOverdue`, `daysOverdue`.
 - **AuditLog**: Separate collection (`entityId`, `entityType`, `action`, `changedBy`, `changedAt` immutable, `oldValue`, `newValue`, `field`).
 - **Mobile SQLite**: `local_rfis`, `local_photos` (file URIs retained on filesystem, never blobs in DB), and `sync_outbox`.
-- **Idempotency**: Every offline inspection carries a permanent `inspectionUuid` and every photo carries a stable `photoId` (`cloudinaryPublicId`); retries return the existing state without creating duplicates.
+- **Idempotency**: Every offline inspection carries a permanent `inspectionUuid` and every photo carries a stable `photoId` (`cloudinaryPublicId`); retries return the existing state without creating duplicate inspection records or Cloudinary assets.
+- **Offline durability**: Inspection data, photo metadata, and outbox work are committed in one SQLite transaction. Resized photo files stay in app storage and are not deleted while a sync is pending. Sync retries on reconnect and through the Android background-fetch task.
+- **Conflict rule**: every offline inspection carries the RFI `version` it was downloaded at. If the server version moved on (contractor edit, another engineer's decision, resubmission), the server flags `conflictDetected` and applies these rules, returning `ruleApplied` so the app shows the engineer what happened:
+  1. **Decisions (Variant A)**: a rejection always wins over an approval, whatever order they arrive in. A late approval never overwrites a rejection (`Existing rejection preserved`); a late rejection overrides an approval (`Rejection wins over approval`).
+  2. **Contractor edits**: the contractor's edit is kept and the engineer's inspection is applied to the latest version, flagged for review.
+  3. **Reassignment**: only the currently assigned engineer can sync; others get HTTP 403 and the item stays in the phone's failed list.
+  4. Offline sync can never change contractor-owned fields (package, chainage, layer, description), and a Draft RFI cannot be inspected.
+- **Audit**: RFI field changes and offline sync/time flags record the actor, field, old/new values, and server timestamp in the audit collection. Application-level audit update/delete operations are rejected; database administrators with direct collection access remain outside that guarantee.
 - **Variants**:
   - **Variant A (Conflict Resolution)**: Rejection always wins over approval, enforced atomically via compare-and-swap on `version`.
-  - **Variant C (Overdue Calculation)**: RFIs uninspected > 48h after submission are overdue; working days skip Sundays and holidays.
+  - **Variant C (Overdue Calculation)**: an RFI is overdue when it is not inspected within **2 working days** of submission (same time of day, Sundays and the `holidays` collection skipped; Saturdays count). `daysOverdue` counts working days past the due moment.
   - **Variant D (Resubmissions)**: A rejected RFI can be corrected and resubmitted up to 2 times; the 3rd rejection sets status to `Closed`.
+  - The assigned variant was not specified in the request. This codebase currently contains A, C, and D behavior; confirm Rodic's assigned variant before treating this combination as the final assignment policy.
 
 ---
 
 ## 7. Assumptions
 
-1. **Clock offset threshold**: A phone clock difference exceeding **30 minutes** (`|clockOffset| > 30m`) flags `suspiciousClock = true`; syncs arriving more than **24 hours** after `phoneTime` flag `lateSync = true`.
-2. **Photo storage**: Without `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` in `backend/.env`, the API stays up and photo upload attempts record `uploadStatus: 'failed'` cleanly for bounded retries (max 3 attempts).
+1. **Clock checks**: `suspiciousClock = true` when a signed phone/server time reference shows drift above **30 minutes**, when the inspection's phone time is more than 30 minutes in the future of the server's receive time, or when it is dated more than 30 minutes before the RFI was submitted. Syncs arriving more than **24 hours** after the clock-adjusted `phoneTime` flag `lateSync = true`.
+2. **Photo storage**: Photo uploads require `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` in the backend environment. Failed uploads remain retryable; do not treat an inspection as fully synced until its photos are uploaded.
 3. **Low storage threshold**: Mobile warns when available device storage drops below **100 MB** while preserving all unsynced inspections and photos.
-4. **Android background recovery**: On Android, Expo/React Native restores pending `sync_outbox` items from SQLite automatically on app launch and whenever connectivity returns; Android force-stop prevents OS background execution until the app is reopened.
+4. **Sync retries**: network outages, timeouts and 5xx responses keep retrying with backoff for as long as it takes; only API rejections (4xx) stop after 10 attempts and wait for a manual retry in the Sync Center.
+5. **Android background recovery**: An Expo native background-fetch task is configured to run after termination/reboot, and pending outbox work also retries on app launch and reconnect. Android controls when background jobs run; a force-stop from system settings blocks background execution until the app is reopened. Validate on a built APK—Expo Go does not provide production background-task behavior.
+5. **Push notifications**: Assignment alerts require an EAS native build and valid Expo/FCM credentials configured for the EAS project. Until those credentials are configured and a device token is registered, push delivery is not available.
+6. **Offline field test**: Install the preview APK on an Android device, sign in with a real assigned engineer account, enable airplane mode, save one inspection with three photos, force-close and restart the device, then reconnect. Confirm the sync counter clears and the server has one inspection UUID and exactly three photo IDs. Background execution timing and device-specific behavior must be verified on the target phone.
 
 ---
 
@@ -190,6 +201,7 @@ One straightforward hosted setup is **MongoDB Atlas + Render + Vercel + EAS**. D
    - `CORS_ORIGIN`: the exact Vercel portal origin, e.g. `https://your-portal.vercel.app` (no trailing slash)
    - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`: credentials for durable photo storage
    - `PHOTO_STORAGE_LOCAL_FALLBACK`: `false`
+   - Configure Cloudinary credentials as shown above; do not rely on API-container local storage.
 4. Leave `PORT` to Render. Set the service health-check path to `/health`.
 5. After deploy, confirm `https://rodic-assignment.onrender.com/health` returns HTTP 200 and reports the database as connected.
 
@@ -215,6 +227,7 @@ The existing Vercel rewrite serves the single-page app routes. Verify the portal
    ```
 
    If prompted to link/configure the project, complete the EAS setup. The `preview` profile produces an installable APK; download it from the build link EAS returns.
-3. Install the APK on a real Android phone and test login, offline inspection with photos, force-close/reopen, then reconnect and verify one inspection and the expected photos appear on the server.
+3. Configure EAS Android push credentials (FCM) for the project before expecting assignment push notifications.
+4. Install the APK on a real Android phone and follow the offline field test in Section 7. Background jobs are OS-scheduled and are not guaranteed to run immediately after reboot or a system force-stop.
 
 For local development, keep using the `.env.example` files as templates. Put actual credentials only in ignored local `.env` files or the hosting providers' environment-variable settings; never paste secret values into source control.

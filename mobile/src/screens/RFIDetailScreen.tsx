@@ -16,6 +16,11 @@ export const RFIDetailScreen: React.FC<Props> = ({ navigation, route }) => {
   const { rfis } = useMobileRFI();
   const rfi = rfis.find((item) => item._id === route.params.rfiId);
 
+  const canInspect =
+    Boolean(rfi) &&
+    (rfi?.status === 'Submitted' || rfi?.status === 'Inspected') &&
+    rfi?.syncStatus !== 'pending';
+
   if (!rfi) {
     return (
       <View style={styles.screen}>
@@ -54,7 +59,7 @@ export const RFIDetailScreen: React.FC<Props> = ({ navigation, route }) => {
             <View style={styles.fullCol}>
               <Text style={styles.dt}>Project</Text>
               <Text style={styles.ddBold}>
-                {rfi.projectName || 'National Highway Development Project (NH-44)'}
+                {rfi.projectName || rfi.package}
               </Text>
             </View>
             <View style={styles.halfCol}>
@@ -79,7 +84,7 @@ export const RFIDetailScreen: React.FC<Props> = ({ navigation, route }) => {
             </View>
             <View style={styles.halfCol}>
               <Text style={styles.dt}>Assigned Engineer</Text>
-              <Text style={styles.dd}>{rfi.assignedEngineerName || 'Amit Sharma'}</Text>
+              <Text style={styles.dd}>{rfi.assignedEngineerName || 'Not assigned'}</Text>
             </View>
             <View style={styles.halfCol}>
               <Text style={styles.dt}>Submitted On</Text>
@@ -155,8 +160,9 @@ export const RFIDetailScreen: React.FC<Props> = ({ navigation, route }) => {
           </View>
         </View>
 
-        {/* Primary Action: Start Inspection */}
+        {/* Primary Action: Start Inspection (only for RFIs awaiting a decision) */}
         <View style={styles.ctaWrap}>
+          {canInspect ? (
           <TouchableOpacity
             onPress={() => navigation.navigate('InspectionForm', { rfiId: rfi._id })}
             style={styles.startBtn}
@@ -169,8 +175,13 @@ export const RFIDetailScreen: React.FC<Props> = ({ navigation, route }) => {
             />
             <Text style={styles.startBtnText}>Start Inspection</Text>
           </TouchableOpacity>
+          ) : null}
           <Text style={styles.lockHint}>
-            Starting inspection locks contractor RFI edits and saves locally.
+            {canInspect
+              ? 'Inspection data, photos and GPS are saved on this phone and synced when online.'
+              : rfi.syncStatus === 'pending'
+                ? 'Inspection saved on this phone and waiting to sync.'
+                : `No inspection needed: this RFI is ${rfi.status}.`}
           </Text>
         </View>
       </ScrollView>

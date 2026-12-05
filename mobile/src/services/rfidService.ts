@@ -18,6 +18,7 @@ interface BackendRFI {
   inspectedAt?: string;
   decidedAt?: string;
   gpsLocation?: GPSLocation;
+  inspectionNotes?: string;
   photos?: Array<{
     id: string;
     url?: string;
@@ -28,6 +29,17 @@ interface BackendRFI {
     cloudinaryPublicId?: string;
   }>;
   inspectionUuid?: string;
+  inspectionHistory?: Array<{
+    inspectionUuid: string;
+    engineer: string | { name?: string };
+    decision?: 'Approved' | 'Rejected';
+    notes?: string;
+    phoneTime?: string;
+    serverReceiveTime: string;
+    photoIds: string[];
+    conflictDetected: boolean;
+    ruleApplied: string;
+  }>;
   version: number;
   resubmissionCount: number;
   phoneTime?: string;
@@ -43,10 +55,54 @@ interface BackendRFI {
 
 function mapBackendRFI(raw: BackendRFI): MobileRFI {
   const suffix = raw._id.slice(-3).toUpperCase();
+  const history = raw.inspectionHistory ?? [];
+  const latestInspection = history[history.length - 1];
+  const decisions = history.filter((inspection) => inspection.decision);
+  const conflictingDecisions =
+    latestInspection?.conflictDetected && decisions.length >= 2
+      ? decisions.slice(-2)
+      : undefined;
+  const photoById = new Map((raw.photos ?? []).map((photo) => [photo.id, photo]));
+  const conflictDetails =
+    conflictingDecisions?.[1].decision === 'Rejected' &&
+    conflictingDecisions[0].decision &&
+    conflictingDecisions[1].decision
+      ? {
+          rfiId: raw._id,
+          displayId: `RFI-2026-${suffix}`,
+          layer: raw.layer,
+          ruleApplied: conflictingDecisions[1].ruleApplied,
+          finalDecision: 'Rejected' as const,
+          engineerOne: {
+            name:
+              typeof conflictingDecisions[0].engineer === 'string'
+                ? 'Engineer'
+                : conflictingDecisions[0].engineer.name || 'Engineer',
+            decision: conflictingDecisions[0].decision,
+            submittedAt:
+              conflictingDecisions[0].phoneTime || conflictingDecisions[0].serverReceiveTime,
+            inspectionId: conflictingDecisions[0].inspectionUuid,
+            notes: conflictingDecisions[0].notes || '',
+            photoUri: photoById.get(conflictingDecisions[0].photoIds[0])?.url,
+          },
+          engineerTwo: {
+            name:
+              typeof conflictingDecisions[1].engineer === 'string'
+                ? 'Engineer'
+                : conflictingDecisions[1].engineer.name || 'Engineer',
+            decision: conflictingDecisions[1].decision,
+            submittedAt:
+              conflictingDecisions[1].phoneTime || conflictingDecisions[1].serverReceiveTime,
+            inspectionId: conflictingDecisions[1].inspectionUuid,
+            notes: conflictingDecisions[1].notes || '',
+            photoUri: photoById.get(conflictingDecisions[1].photoIds[0])?.url,
+          },
+        }
+      : undefined;
   return {
     _id: raw._id,
     displayId: `RFI-2026-${suffix}`,
-    projectName: 'National Highway Development Project (NH-44)',
+    projectName: undefined,
     package: raw.package,
     chainageFrom: raw.chainageFrom,
     chainageTo: raw.chainageTo,
@@ -61,6 +117,7 @@ function mapBackendRFI(raw: BackendRFI): MobileRFI {
     inspectedAt: raw.inspectedAt,
     decidedAt: raw.decidedAt,
     gpsLocation: raw.gpsLocation,
+    inspectionNotes: raw.inspectionNotes,
     photos: (raw.photos ?? []).map((p) => ({
       id: p.id,
       inspectionId: raw.inspectionUuid || '',
@@ -74,6 +131,9 @@ function mapBackendRFI(raw: BackendRFI): MobileRFI {
       remoteUrl: p.url,
     })),
     inspectionUuid: raw.inspectionUuid,
+    hasConflict: Boolean(latestInspection?.conflictDetected),
+    conflictMessage: latestInspection?.ruleApplied,
+    conflictDetails,
     version: raw.version,
     resubmissionCount: raw.resubmissionCount,
     phoneTime: raw.phoneTime,
@@ -97,13 +157,24 @@ export async function fetchAssignedRFIs(): Promise<MobileRFI[]> {
   return response.data.data.rfis.map(mapBackendRFI);
 }
 
+export async function fetchTrustedTimeProof(): Promise<string> {
+  const response = await api.post<{
+    status: string;
+    data: { timeProof: string };
+  }>(MOBILE_ENDPOINTS.TIME_PROOF, { phoneTime: new Date().toISOString() });
+  return response.data.data.timeProof;
+}
+
 export async function syncInspectionToServer(params: {
   rfiId: string;
   inspectionUuid: string;
   localVersion: number;
   decision: 'approve' | 'reject';
   reason?: string;
+  notes?: string;
+  gpsLocation?: GPSLocation;
   phoneTime: string;
+  trustedTimeProof?: string;
   photoUuids: string[];
 }): Promise<{
   rfi: MobileRFI;
@@ -127,7 +198,10 @@ export async function syncInspectionToServer(params: {
       reason: params.reason,
     },
     phoneTime: params.phoneTime,
+    trustedTimeProof: params.trustedTimeProof,
     photoUuids: params.photoUuids,
+    notes: params.notes,
+    gpsLocation: params.gpsLocation,
   });
 
   return {
